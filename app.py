@@ -573,6 +573,42 @@ def surface_3d(df: pd.DataFrame) -> float:
         return float("nan")
 
 
+def figure_points_2d(df: pd.DataFrame) -> go.Figure:
+    """Vue en plan des points : nuage coloré par altitude, pour voir la forme de l'emprise."""
+    if len(df) > 20000:
+        df = df.sample(20000, random_state=0)
+    fig = go.Figure(go.Scattergl(
+        x=df["Est"], y=df["Nord"], mode="markers",
+        marker=dict(size=3, color=df["Altitude"], colorscale="Viridis",
+                    colorbar=dict(title="Alt. (m)", thickness=14)),
+        customdata=df["Altitude"],
+        hovertemplate="Est : %{x:.2f} m<br>Nord : %{y:.2f} m<br>Alt. : %{customdata:.2f} m<extra></extra>",
+    ))
+    fig.update_layout(
+        height=380, margin=dict(l=0, r=0, t=10, b=0),
+        xaxis=dict(title="Est (m)", showgrid=False),
+        yaxis=dict(title="Nord (m)", showgrid=False, scaleanchor="x", scaleratio=1),
+    )
+    return fig
+
+
+def figure_points_3d(df: pd.DataFrame) -> go.Figure:
+    """Vue 3D des points (X, Y, Z) : relief du nuage importé."""
+    if len(df) > 20000:
+        df = df.sample(20000, random_state=0)
+    fig = go.Figure(go.Scatter3d(
+        x=df["Est"], y=df["Nord"], z=df["Altitude"], mode="markers",
+        marker=dict(size=2, color=df["Altitude"], colorscale="Viridis", opacity=0.8),
+        hovertemplate="Est : %{x:.2f} m<br>Nord : %{y:.2f} m<br>Alt. : %{z:.2f} m<extra></extra>",
+    ))
+    fig.update_layout(
+        height=450, margin=dict(l=0, r=0, t=10, b=0),
+        scene=dict(xaxis_title="Est (m)", yaxis_title="Nord (m)", zaxis_title="Altitude (m)",
+                   aspectmode="data"),
+    )
+    return fig
+
+
 def resume(df: pd.DataFrame, infos: dict):
     # Forme du fichier importé : lignes lues, points retenus, format détecté
     forme = (f"📐 Forme : {infos['lignes']:,} ligne(s) lue(s) → "
@@ -935,6 +971,11 @@ for cle, col, titre in cols:
                 df = wgs84_vers_metres(df, epsg_cible)
             donnees[cle] = (nom, df, infos)
             resume(df, infos)
+            # Aperçu graphique : la forme dessinée par les points, en plan et en 3D
+            with st.expander("🗺️ Forme des points importés", expanded=False):
+                vue2d, vue3d = st.tabs(["Vue en plan (X, Y)", "Vue 3D (X, Y, Z)"])
+                vue2d.plotly_chart(figure_points_2d(df), use_container_width=True)
+                vue3d.plotly_chart(figure_points_3d(df), use_container_width=True)
             # Tableau récapitulatif masqué en saisie manuelle : redondant avec le tableau d'édition
             if st.session_state.get(f"altmode_{cle}", "Du fichier") != "Saisie manuelle":
                 st.dataframe(
