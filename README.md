@@ -10,7 +10,7 @@ Calcul de cubatures (déblais / remblais) entre deux modèles numériques de ter
 
 - **CSV / TXT / KML** — séparateur, décimale et en-tête détectés automatiquement (en-tête facultatif, même commenté par `#`)
 - Colonnes reconnues par leur nom (Est/X/lon…, Nord/Y/lat…, Altitude/Z/h…) ; sinon les 3 dernières colonnes sont lues Est, Nord, Altitude
-- **Forme du fichier affichée** : lignes lues, points retenus (× 3 colonnes), séparateur, décimale et en-tête détectés
+- **Forme des points affichée** : lignes lues, points retenus (× 3 colonnes), format détecté, et aperçu graphique — vue en plan (X, Y) colorée par altitude et vue 3D (X, Y, Z)
 - Altitudes : du fichier, valeur constante, ou saisie manuelle (≤ 5 000 points) — coordonnées Est/Nord/Altitude modifiables point par point
 - **Déplacement des points** : translation globale dX/dY/dZ appliquée à tous les points d'un fichier
 
