@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Installation des dépendances
+        run: pip install -r requirements.txt
+
+      - name: Compilation des sources
+        run: python -m py_compile app.py src/cubature.py main.py
+
+      - name: Démarrage de l'application (smoke test)
+        run: |
+          streamlit run app.py --server.headless true --server.port 8501 &
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8501/_stcore/health > /dev/null; then
+              echo "✅ Application démarrée"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "❌ L'application n'a pas démarré"
+          exit 1
