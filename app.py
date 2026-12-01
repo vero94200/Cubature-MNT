@@ -574,6 +574,15 @@ def surface_3d(df: pd.DataFrame) -> float:
 
 
 def resume(df: pd.DataFrame, infos: dict):
+    # Forme du fichier importé : lignes lues, points retenus, format détecté
+    forme = (f"📐 Forme : {infos['lignes']:,} ligne(s) lue(s) → "
+             f"{len(df):,} point(s) × 3 colonnes (Est, Nord, Altitude)").replace(",", " ")
+    if infos.get("kml"):
+        forme += " · KML (WGS84 lon, lat, alt)"
+    else:
+        forme += (f" · séparateur {infos['separateur']} · décimale « {infos['decimale']} » · "
+                  f"{'avec' if infos.get('entete') else 'sans'} en-tête")
+    st.caption(forme)
     c1, c2, c3 = st.columns(3, gap="small")
     c1.metric("Points", f"{len(df):,}".replace(",", " "))
     c2.metric("Alt. min", f"{df['Altitude'].min():.2f} m")
@@ -839,8 +848,8 @@ for cle, col, titre in cols:
             "Altitudes", ("Du fichier", "Valeur constante", "Saisie manuelle"),
             key=f"altmode_{cle}", horizontal=True,
             help="Du fichier : altitudes lues telles quelles. Valeur constante : une même altitude pour tous "
-                 "les points (plateforme plane, KML sans altitude). Saisie manuelle : modifier les altitudes "
-                 "point par point dans un tableau.",
+                 "les points (plateforme plane, KML sans altitude). Saisie manuelle : modifier chaque point "
+                 "(Est, Nord, Altitude) dans un tableau.",
         )
         valeur_alt = 0.0
         if mode_alt == "Valeur constante":
@@ -859,10 +868,10 @@ for cle, col, titre in cols:
                 st.warning(f"Saisie manuelle limitée à {MAX_EDITION} points "
                            f"(fichier : {len(df0)}). Altitudes du fichier conservées.")
             else:
-                with st.expander("Saisir / modifier les altitudes", expanded=True):
+                with st.expander("Saisir / modifier les points (coordonnées et altitudes)", expanded=True):
                     edite = st.data_editor(
                         df0[REQUIRED], use_container_width=True, height=250,
-                        disabled=["Est", "Nord"], num_rows="fixed",
+                        num_rows="fixed",
                         key=f"ed_{cle}_{fichiers[cle].name}_{fichiers[cle].size}",
                         column_config={
                             "Est": st.column_config.NumberColumn("Est", format="%.6f"),
@@ -870,10 +879,27 @@ for cle, col, titre in cols:
                             "Altitude": st.column_config.NumberColumn("Altitude (m)", format="%.2f"),
                         },
                     )
-                df0 = edite.dropna(subset=["Altitude"])
+                df0 = edite.dropna()
                 if len(df0) < 3:
-                    raise ValueError("Moins de 3 points avec une altitude : impossible de calculer un MNT.")
+                    raise ValueError("Moins de 3 points valides : impossible de calculer un MNT.")
                 infos0 = {**infos0, "alt_nulle": False}
+        # Translation globale : décalage dX/dY/dZ appliqué à tous les points du fichier
+        with st.expander("Déplacer les points (translation dX, dY, dZ)"):
+            tdx, tdy, tdz = st.columns(3)
+            d_x = tdx.number_input("Δ Est (dX)", value=0.0, step=1.0, format="%.3f",
+                                   key=f"depx_{cle}",
+                                   help="Décalage ajouté à tous les points, dans l'unité du fichier "
+                                        "(mètres, ou degrés pour un fichier WGS84 avant conversion).")
+            d_y = tdy.number_input("Δ Nord (dY)", value=0.0, step=1.0, format="%.3f",
+                                   key=f"depy_{cle}",
+                                   help="Décalage ajouté à tous les points, dans l'unité du fichier.")
+            d_z = tdz.number_input("Δ Altitude (dZ)", value=0.0, step=0.1, format="%.3f",
+                                   key=f"depz_{cle}",
+                                   help="Décalage ajouté à toutes les altitudes (m).")
+        if d_x or d_y or d_z:
+            df0 = df0.assign(Est=df0["Est"] + float(d_x), Nord=df0["Nord"] + float(d_y),
+                             Altitude=df0["Altitude"] + float(d_z))
+            st.caption(f"↔️ Translation appliquée : dX {d_x:+.3f}, dY {d_y:+.3f}, dZ {d_z:+.3f}")
         bruts[cle] = (df0, infos0)
 
 # Vérification de l'emplacement en amont : indépendante du choix ci-dessous (on teste les systèmes
