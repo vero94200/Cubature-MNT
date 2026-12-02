@@ -250,3 +250,52 @@ def calculate_cubature_grid(df_tn, df_proj, resolution=1.0):
     remblais = np.sum(np.abs(diff_valid[diff_valid < 0])) * cell_area
 
     return float(deblais), float(remblais)
+def build_mesh_data(df_tn, df_proj):
+    """Maillage commun TN + projet sur l'emprise commune, pour l'affichage 3D."""
+    _validate_dataframes(df_tn, df_proj)
+
+    p_tn = df_tn[['Est', 'Nord']].to_numpy(dtype=float)
+    z_tn = df_tn['Altitude'].to_numpy(dtype=float)
+    p_pr = df_proj[['Est', 'Nord']].to_numpy(dtype=float)
+    z_pr = df_proj['Altitude'].to_numpy(dtype=float)
+
+    origin = np.vstack([p_tn, p_pr]).min(axis=0)
+    p_tn, p_pr = p_tn - origin, p_pr - origin
+
+    poly = np.array(_clip_convex(_hull(p_tn), _hull(p_pr)))
+    if len(poly) < 3:
+        raise ValueError("Les emprises du TN et du projet ne se recouvrent pas.")
+
+    lin_tn, nn_tn = LinearNDInterpolator(p_tn, z_tn), NearestNDInterpolator(p_tn, z_tn)
+    lin_pr, nn_pr = LinearNDInterpolator(p_pr, z_pr), NearestNDInterpolator(p_pr, z_pr)
+
+    def z_at(lin, nn, pts):
+        z = lin(pts)
+        bad = np.isnan(z)
+        if bad.any():
+            z[bad] = nn(pts[bad])
+        return z
+
+    uniq, inv = np.unique(np.vstack([p_tn, p_pr]), axis=0, return_inverse=True)
+    inv = np.asarray(inv).ravel()
+    n = len(p_tn)
+    z1 = z_at(lin_tn, nn_tn, uniq); z1[inv[:n]] = z_tn
+    z2 = z_at(lin_pr, nn_pr, uniq); z2[inv[n:]] = z_pr
+
+    simplices = Delaunay(uniq).simplices
+    c = uniq[simplices].mean(axis=1)          # on garde les triangles dont le centre est dans l'emprise
+    keep = np.ones(len(c), dtype=bool)
+    for i in range(len(poly)):
+        a, b = poly[i], poly[(i + 1) % len(poly)]
+        keep &= ((b[0] - a[0]) * (c[:, 1] - a[1]) - (b[1] - a[1]) * (c[:, 0] - a[0])) >= 0
+    simplices = simplices[keep]
+    if len(simplices) == 0:
+        raise ValueError("Aucun triangle dans l'emprise commune.")
+
+    used, idx = np.unique(simplices, return_inverse=True)
+    idx = np.asarray(idx).reshape(-1, 3)
+    return {
+        "x": uniq[used, 0] + origin[0], "y": uniq[used, 1] + origin[1],
+        "z_tn": z1[used], "z_proj": z2[used], "diff": (z1 - z2)[used],
+        "i": idx[:, 0], "j": idx[:, 1], "k": idx[:, 2],
+    }
