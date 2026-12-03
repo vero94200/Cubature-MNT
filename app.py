@@ -663,9 +663,9 @@ st.sidebar.subheader("Système de coordonnées")
 bloc_verif = st.sidebar.container()  # rempli plus bas, une fois les fichiers lus
 mode_crs = st.sidebar.selectbox(
     "Coordonnées de vos fichiers",
-    ("Détection automatique", "Projeté en mètres (Lambert-93, CC47, UTM…)",
+    ("Détection automatique", "Projeté en mètres (Lambert-93, CC47, UTM, local)",
      "WGS84 lon/lat (EPSG:4326)"),
-    index=2,  # défaut : WGS84 lon/lat (EPSG:4326)
+    index=0,  # défaut : Automatique
     help="Dans quel système sont exprimées les coordonnées de vos fichiers TN et projet. "
          "Le calcul de volumes exige des mètres : les coordonnées WGS84 (degrés) sont "
          "converties automatiquement vers la projection choisie ci-dessous. "
@@ -684,7 +684,7 @@ choix_proj = st.sidebar.selectbox(
      "CC47 – RGF93 / Conique conforme zone 7 (EPSG:3947)",
      "UTM 30N (EPSG:32630)", "UTM 31N (EPSG:32631)",
      "UTM 32N (EPSG:32632)", "Autre code EPSG…"),
-    index=3,  # défaut : UTM 30N (EPSG:32630)
+    index=0,  # défaut : Automatique
     help="Fichiers WGS84 : projection métrique vers laquelle ils sont convertis pour le calcul. "
          "Fichiers déjà en mètres : projection d'origine de vos fichiers (nécessaire pour les liens "
          "de vérification sur carte). Lambert-93 : France entière. CC47 : bandes CC (zone 47°N, "
