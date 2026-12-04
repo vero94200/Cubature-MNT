@@ -534,8 +534,8 @@ def figure_carte(xi, yi, diff: np.ndarray, seuil: float) -> go.Figure:
 
     # Flèche nord (en haut à gauche de la carte, position fixe quel que soit le zoom)
     fig.add_annotation(
-        x=0.04, y=0.97, ax=0.04, ay=0.83,
-        xref="paper", yref="paper", axref="paper", ayref="paper",
+        x=0.04, y=0.96, ax=0, ay=55,
+        xref="paper", yref="paper", axref="pixel", ayref="pixel",
         showarrow=True, arrowhead=2, arrowsize=1.4, arrowwidth=3, arrowcolor="white",
     )
     fig.add_annotation(
