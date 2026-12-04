@@ -531,6 +531,17 @@ def figure_carte(xi, yi, diff: np.ndarray, seuil: float) -> go.Figure:
         yaxis=dict(title="Nord (m)", showgrid=False, tickformat=".0f",
                    scaleanchor="x", scaleratio=1),
     )
+
+    # Flèche nord (en haut à gauche de la carte, position fixe quel que soit le zoom)
+    fig.add_annotation(
+        x=0.04, y=0.97, ax=0.04, ay=0.83,
+        xref="paper", yref="paper", axref="paper", ayref="paper",
+        showarrow=True, arrowhead=2, arrowsize=1.4, arrowwidth=3, arrowcolor="white",
+    )
+    fig.add_annotation(
+        x=0.04, y=0.995, xref="paper", yref="paper",
+        text="<b>N</b>", showarrow=False, font=dict(size=20, color="white"),
+    )
     return fig
 
 
