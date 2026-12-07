@@ -533,6 +533,132 @@ NEUTRE = np.array([130, 130, 130], dtype=float)
 FOND = np.array([30, 34, 40], dtype=np.uint8)  # hors données
 
 
+def chainer_aretes(aretes):
+    """Assemble des segments (paires de clés de nœuds) en lignes continues.
+
+    Renvoie une liste de (liste de clés, fermée) : une ligne est fermée quand elle revient à son point de départ.
+    """
+    voisins = {}
+    for a, b in aretes:
+        voisins.setdefault(a, []).append(b)
+        voisins.setdefault(b, []).append(a)
+    utilisees = set()
+
+    def suivre(debut, vers):
+        chaine, courant, suivant = [debut], debut, vers
+        while True:
+            e = frozenset((courant, suivant))
+            if e in utilisees:
+                break
+            utilisees.add(e)
+            chaine.append(suivant)
+            libres = [n for n in voisins[suivant] if frozenset((suivant, n)) not in utilisees]
+            if not libres:
+                break
+            courant, suivant = suivant, libres[0]
+        return chaine
+
+    lignes = []
+    for noeud in [n for n, v in voisins.items() if len(v) == 1]:  # lignes ouvertes : depuis une extrémité
+        for v in voisins[noeud]:
+            if frozenset((noeud, v)) not in utilisees:
+                lignes.append(suivre(noeud, v))
+    for a, b in aretes:  # il ne reste que des boucles fermées
+        if frozenset((a, b)) not in utilisees:
+            lignes.append(suivre(a, b))
+    return [(c, len(c) > 3 and c[0] == c[-1]) for c in lignes]
+
+
+def lignes_de_niveau(xi, yi, z, niveau: float = 0.0):
+    """Lignes où la grille z (ny × nx) vaut `niveau` (algorithme « marching squares »).
+
+    xi (nx,) et yi (ny,) sont les coordonnées de la grille ; les cellules contenant des NaN sont ignorées.
+    Renvoie une liste de (tableau N×2 de points Est/Nord, fermée).
+    """
+    xi, yi, z = np.asarray(xi, float), np.asarray(yi, float), np.asarray(z, float)
+    haut = np.where(np.isnan(z), False, z > niveau)
+    ok = ~np.isnan(z)
+    a, b, c, d = haut[:-1, :-1], haut[:-1, 1:], haut[1:, 1:], haut[1:, :-1]
+    nb = a.astype(int) + b + c + d
+    valide = ok[:-1, :-1] & ok[:-1, 1:] & ok[1:, 1:] & ok[1:, :-1]
+    cellules = np.argwhere(valide & (nb > 0) & (nb < 4))
+
+    def point(cle):  # position du passage par `niveau` sur une arête de la grille
+        genre, r, k = cle
+        if genre == "h":  # arête horizontale (r, k) -> (r, k+1)
+            z0, z1 = z[r, k], z[r, k + 1]
+            t = (niveau - z0) / (z1 - z0)
+            return xi[k] + t * (xi[k + 1] - xi[k]), yi[r]
+        z0, z1 = z[r, k], z[r + 1, k]  # arête verticale (r, k) -> (r+1, k)
+        t = (niveau - z0) / (z1 - z0)
+        return xi[k], yi[r] + t * (yi[r + 1] - yi[r])
+
+    aretes = []
+    for r, k in cellules:
+        r, k = int(r), int(k)
+        ha, hb, hc, hd = bool(a[r, k]), bool(b[r, k]), bool(c[r, k]), bool(d[r, k])
+        bas, droite, haut_, gauche = ("h", r, k), ("v", r, k + 1), ("h", r + 1, k), ("v", r, k)
+        coupees = [e for e, cond in ((bas, ha != hb), (droite, hb != hc),
+                                     (haut_, hd != hc), (gauche, ha != hd)) if cond]
+        if len(coupees) == 2:
+            aretes.append((coupees[0], coupees[1]))
+        elif len(coupees) == 4:  # cas du col : on départage avec la valeur au centre de la cellule
+            centre_haut = float(np.mean([z[r, k], z[r, k + 1], z[r + 1, k + 1], z[r + 1, k]])) > niveau
+            if centre_haut == ha:
+                aretes += [(bas, droite), (haut_, gauche)]
+            else:
+                aretes += [(gauche, bas), (droite, haut_)]
+    cache = {}
+    sortie = []
+    for chaine, fermee in chainer_aretes(aretes):
+        for cle in chaine:
+            if cle not in cache:
+                cache[cle] = point(cle)
+        sortie.append((np.array([cache[cle] for cle in chaine]), fermee))
+    return sortie
+
+
+def contour_polylignes(df: pd.DataFrame, mode: str = "convexe", facteur: float = 3.0):
+    """Contour des points sous forme de polylignes (pour l'export CAO) : [(tableau N×2, fermée)]."""
+    res = contour_points(df, mode, facteur)
+    if res is None:
+        return []
+    xs, ys, _ = res
+    if mode == "convexe":
+        return [(np.column_stack([xs[:-1], ys[:-1]]), True)]
+    aretes = [((xs[i], ys[i]), (xs[i + 1], ys[i + 1])) for i in range(0, len(xs), 3)]
+    return [(np.array(chaine), fermee) for chaine, fermee in chainer_aretes(aretes)]
+
+
+def construire_scr(couches: list) -> str:
+    """Script ZWCAD/AutoCAD (.scr) qui dessine des calques de polylignes et de points 3D.
+
+    couches : liste de dicts {nom, couleur (n° AutoCAD), polylignes: [(tableau N×2, fermée)],
+    points: tableau N×3 ou None}. Les accrochages sont suspendus pendant le tracé puis rétablis.
+    """
+    def xy(p):
+        return f"{p[0]:.3f},{p[1]:.3f}"
+
+    L = ['(setq cub_cl (getvar "CLAYER") cub_os (getvar "OSMODE"))',
+         '(setvar "OSMODE" 0)']
+    for c in couches:
+        L += ["_-LAYER", "_M", c["nom"], "_C", str(c["couleur"]), c["nom"], ""]
+        for coords, fermee in c.get("polylignes", []):
+            if len(coords) < 2:
+                continue
+            if fermee and np.allclose(coords[0], coords[-1]):
+                coords = coords[:-1]  # le dernier point répète le premier : _C referme la polyligne
+            L.append("_PLINE")
+            L += [xy(p) for p in coords]
+            L.append("_C" if fermee else "")
+        pts = c.get("points")
+        if pts is not None:
+            for p in pts:
+                L += ["_POINT", f"{p[0]:.3f},{p[1]:.3f},{p[2]:.3f}"]
+    L += ['(setvar "OSMODE" cub_os)', '(setvar "CLAYER" cub_cl)', "_ZOOM", "_E"]
+    return "\r\n".join(L) + "\r\n"
+
+
 def figure_carte(xi, yi, diff: np.ndarray, seuil: float) -> go.Figure:
     """Carte interactive (zoom, déplacement, survol) : jaune = déblais, rouge = remblais, gris = négligeable.
 
@@ -1383,6 +1509,49 @@ if res:
             f"Est : {xi.min():.1f} → {xi.max():.1f} m · Nord : {yi.min():.1f} → {yi.max():.1f} m · "
             f"cellules de {res_carte:.2f} m · molette pour zoomer, glisser pour se déplacer, survol pour lire l'écart · plus la couleur est vive, plus l'épaisseur est grande."
         )
+
+        # Export vers ZWCAD : script .scr qui redessine limite déblai/remblai, contours et points
+        with st.expander("📐 Exporter vers ZWCAD (script .scr)"):
+            elements = st.multiselect(
+                "Éléments à dessiner",
+                ["Limite déblai / remblai (écart 0)", "Contour du TN", "Contour du projet",
+                 "Points du TN (3D)", "Points du projet (3D)"],
+                default=["Limite déblai / remblai (écart 0)", "Contour du TN", "Contour du projet"],
+                key="zw_elements",
+            )
+            forme_contour = st.radio("Forme des contours", ("Enveloppe convexe", "Contour serré (concave)"),
+                                     horizontal=True, key="zw_contour")
+            mode_c = "convexe" if forme_contour.startswith("Enveloppe") else "concave"
+            pts_res = res.get("points", {})
+            tn_pts = pts_res.get("TN — avec épaisseur")
+            pr_pts = pts_res.get("Projet — avec épaisseur")
+            couches = []
+            if "Limite déblai / remblai (écart 0)" in elements:
+                couches.append({"nom": "CUB_LIMITE_ZERO", "couleur": 1,
+                                "polylignes": lignes_de_niveau(xi, yi, diff, 0.0)})
+            if "Contour du TN" in elements and tn_pts is not None:
+                couches.append({"nom": "CUB_TN_CONTOUR", "couleur": 3,
+                                "polylignes": contour_polylignes(tn_pts, mode_c)})
+            if "Contour du projet" in elements and pr_pts is not None:
+                couches.append({"nom": "CUB_PROJET_CONTOUR", "couleur": 5,
+                                "polylignes": contour_polylignes(pr_pts, mode_c)})
+            if "Points du TN (3D)" in elements and tn_pts is not None:
+                couches.append({"nom": "CUB_TN_POINTS", "couleur": 3, "points": tn_pts[REQUIRED].to_numpy()})
+            if "Points du projet (3D)" in elements and pr_pts is not None:
+                couches.append({"nom": "CUB_PROJET_POINTS", "couleur": 5, "points": pr_pts[REQUIRED].to_numpy()})
+            n_lignes = sum(len(c.get("polylignes", [])) for c in couches)
+            n_points = sum(len(c["points"]) for c in couches if c.get("points") is not None)
+            if "Limite déblai / remblai (écart 0)" in elements and not couches[0]["polylignes"]:
+                st.caption("ℹ️ Aucune limite déblai/remblai : l'écart ne change pas de signe sur l'emprise.")
+            st.caption(f"{n_lignes} polyligne(s) et {n_points} point(s) seront dessinés, en coordonnées "
+                       "identiques à celles des fichiers (même système que votre dessin ZWCAD). "
+                       "Dans ZWCAD : commande SCRIPT, puis choisir le fichier téléchargé.")
+            st.download_button(
+                "📥 Télécharger le script ZWCAD (.scr)",
+                construire_scr(couches).encode("ascii", errors="replace"),
+                file_name="cubature_zwcad.scr", mime="text/plain",
+                disabled=not couches,
+            )
 
     b = res.get("bornes", {})
 
