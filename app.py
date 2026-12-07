@@ -700,37 +700,42 @@ def figure_points_3d(df: pd.DataFrame) -> go.Figure:
 
 
 def resume(df: pd.DataFrame, infos: dict):
-    # Forme du fichier importé : lignes lues, points retenus, format détecté
-    forme = (f"📐 Forme : {infos['lignes']:,} ligne(s) lue(s) → "
-             f"{len(df):,} point(s) × 3 colonnes (Est, Nord, Altitude)").replace(",", " ")
+    """Résumé compact du fichier importé : 2 lignes, plus les avertissements éventuels."""
+    def esp(x, fmt=",.0f"):
+        return f"{x:{fmt}}".replace(",", " ")
+
+    # Ligne 1 : points retenus, lignes lues, format détecté
+    forme = f"📐 {esp(len(df))} points ({esp(infos['lignes'])} lignes lues)"
     if infos.get("kml"):
         forme += " · KML (WGS84 lon, lat, alt)"
     else:
         forme += (f" · séparateur {infos['separateur']} · décimale « {infos['decimale']} » · "
                   f"{'avec' if infos.get('entete') else 'sans'} en-tête")
     st.caption(forme)
-    c1, c2, c3 = st.columns(3, gap="small")
-    c1.metric("Points", f"{len(df):,}".replace(",", " "))
-    c2.metric("Alt. min", f"{df['Altitude'].min():.2f} m")
-    c3.metric("Alt. max", f"{df['Altitude'].max():.2f} m")
+
+    # Ligne 2 : altitudes et surfaces
     s2d, s3d = surface(df), surface_3d(df)
-    d1, d2 = st.columns(2, gap="small")
-    d1.metric("Surface XY", f"{s2d:,.0f} m²".replace(",", " "),
-              help="Surface en plan formée par les points (X, Y) : aire de l'enveloppe convexe, "
-                   "égale à celle du maillage triangulé vu du dessus.")
-    d2.metric("Surface XYZ", "—" if np.isnan(s3d) else f"{s3d:,.0f} m²".replace(",", " "),
-              help="Surface développée formée par les points (X, Y, Z) : somme des aires des triangles "
-                   "du maillage en tenant compte des altitudes (toujours ≥ surface XY).")
+    st.markdown(
+        f"**Alt.** {df['Altitude'].min():.2f} → {df['Altitude'].max():.2f} m · "
+        f"**Surface XY** {esp(s2d)} m² · "
+        f"**Surface XYZ** {'—' if np.isnan(s3d) else esp(s3d)} m²",
+        help="Surface XY : aire en plan de l'enveloppe convexe des points (X, Y). "
+             "Surface XYZ : surface développée du maillage triangulé, en tenant compte des altitudes "
+             "(toujours ≥ surface XY).",
+    )
+
+    # Avertissements regroupés en une seule ligne
+    alertes = []
     if infos.get("alt_nulle"):
-        st.caption("⚠️ Aucune altitude (ou toutes à 0) dans le KML : utilisez l'option « Altitudes » "
-                   "sous le fichier (valeur constante ou saisie manuelle).")
+        alertes.append("aucune altitude (ou toutes à 0) dans le KML : utilisez l'option « Altitudes » "
+                       "sous le fichier")
+    if infos["invalides"] or infos["doublons"]:
+        alertes.append(f"{infos['invalides']} ligne(s) invalide(s) ignorée(s), "
+                       f"{infos['doublons']} doublon(s) XY fusionné(s)")
+    if alertes:
+        st.caption("⚠️ " + " · ".join(alertes))
     if infos.get("avertissement"):
         st.caption(f"ℹ️ {infos['avertissement']}")
-    if infos["invalides"] or infos["doublons"]:
-        st.caption(
-            f"⚠️ {infos['invalides']} ligne(s) invalide(s) ignorée(s), "
-            f"{infos['doublons']} doublon(s) XY fusionné(s)."
-        )
 
 
 # ----------------------------------------------------------------------------
