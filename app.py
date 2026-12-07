@@ -584,21 +584,100 @@ def surface_3d(df: pd.DataFrame) -> float:
         return float("nan")
 
 
-def figure_points_2d(df: pd.DataFrame) -> go.Figure:
-    """Vue en plan des points : nuage coloré par altitude, pour voir la forme de l'emprise."""
+def contour_points(df: pd.DataFrame, mode: str = "convexe", facteur: float = 3.0):
+    """Contour dessiné par les points (plan XY).
+
+    mode « convexe » : enveloppe convexe (même emprise que la « Surface XY » affichée).
+    mode « concave » : contour serré, issu d'une triangulation de Delaunay dont on retire les
+    triangles à arête trop longue (> facteur × arête médiane) ; suit mieux la forme du nuage.
+    Renvoie (xs, ys, aire_m2) – NaN entre deux segments –, ou None si le contour est impossible.
+    """
+    pts = df[["Est", "Nord"]].to_numpy(dtype=float)
+    if len(pts) < 3:
+        return None
+    try:
+        from scipy.spatial import ConvexHull, Delaunay
+
+        if mode == "convexe":
+            h = ConvexHull(pts)
+            ring = pts[np.append(h.vertices, h.vertices[0])]
+            return ring[:, 0], ring[:, 1], float(h.volume)
+
+        tri = Delaunay(pts).simplices
+        a, b, c = pts[tri[:, 0]], pts[tri[:, 1]], pts[tri[:, 2]]
+        longueurs = np.stack([np.linalg.norm(b - a, axis=1),
+                              np.linalg.norm(c - b, axis=1),
+                              np.linalg.norm(a - c, axis=1)], axis=1)
+        garde = longueurs.max(axis=1) <= facteur * np.median(longueurs)
+        if not garde.any():
+            return None
+        tri, a, b, c = tri[garde], a[garde], b[garde], c[garde]
+        aire = 0.5 * np.abs((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1])
+                            - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])).sum()
+        # Arêtes de bord = arêtes qui n'appartiennent qu'à un seul triangle conservé
+        aretes = np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
+        uniques, nb = np.unique(aretes, axis=0, return_counts=True)
+        bord = uniques[nb == 1]
+        xs = np.full(len(bord) * 3, np.nan)
+        ys = np.full(len(bord) * 3, np.nan)
+        xs[0::3], xs[1::3] = pts[bord[:, 0], 0], pts[bord[:, 1], 0]
+        ys[0::3], ys[1::3] = pts[bord[:, 0], 1], pts[bord[:, 1], 1]
+        return xs, ys, float(aire)
+    except Exception:
+        return None
+
+
+def appliquer_modifications(df: pd.DataFrame, cle_editeur: str):
+    """Applique à df les cellules modifiées dans le tableau d'édition (état Streamlit de l'éditeur).
+
+    df doit avoir un index 0..n-1 identique à celui donné au tableau d'édition.
+    Renvoie (df modifié, liste des numéros de points modifiés).
+    """
+    etat = st.session_state.get(cle_editeur)
+    out = df.copy()
+    modifies = []
+    if isinstance(etat, dict):
+        for i, changements in etat.get("edited_rows", {}).items():
+            i = int(i)
+            if not 0 <= i < len(out):
+                continue
+            ok = False
+            for col, val in changements.items():
+                if col in REQUIRED and val is not None:
+                    out.iloc[i, out.columns.get_loc(col)] = float(val)
+                    ok = True
+            if ok:
+                modifies.append(i)
+    return out, sorted(modifies)
+
+
+def figure_points_2d(df: pd.DataFrame, contour=None, modifies=None) -> go.Figure:
+    """Vue en plan des points : nuage coloré par altitude, contour optionnel, points modifiés cerclés."""
+    df = df.assign(N=np.arange(len(df)))  # numéro du point = n° de ligne du tableau d'édition
     if len(df) > 20000:
         df = df.sample(20000, random_state=0)
     fig = go.Figure(go.Scattergl(
-        x=df["Est"], y=df["Nord"], mode="markers",
-        marker=dict(size=3, color=df["Altitude"], colorscale="Viridis",
+        x=df["Est"], y=df["Nord"], mode="markers", name="Points",
+        marker=dict(size=7 if len(df) < 2000 else 3, color=df["Altitude"], colorscale="Viridis",
                     colorbar=dict(title="Alt. (m)", thickness=14)),
-        customdata=df["Altitude"],
-        hovertemplate="Est : %{x:.2f} m<br>Nord : %{y:.2f} m<br>Alt. : %{customdata:.2f} m<extra></extra>",
+        customdata=np.stack([df["Altitude"], df["N"]], axis=1),
+        hovertemplate=("Point n° %{customdata[1]:.0f}<br>Est : %{x:.2f} m<br>Nord : %{y:.2f} m"
+                       "<br>Alt. : %{customdata[0]:.2f} m<extra></extra>"),
     ))
+    if contour is not None:
+        fig.add_trace(go.Scatter(x=contour[0], y=contour[1], mode="lines", name="Contour",
+                                 line=dict(color="black", width=2), hoverinfo="skip"))
+    if modifies:
+        m = df[df["N"].isin(modifies)]
+        fig.add_trace(go.Scatter(
+            x=m["Est"], y=m["Nord"], mode="markers", name="Point modifié",
+            marker=dict(size=14, color="rgba(0,0,0,0)", line=dict(color="red", width=2)),
+            hoverinfo="skip"))
     fig.update_layout(
         height=380, margin=dict(l=0, r=0, t=10, b=0),
         xaxis=dict(title="Est (m)", showgrid=False),
         yaxis=dict(title="Nord (m)", showgrid=False, scaleanchor="x", scaleratio=1),
+        legend=dict(orientation="h", y=1.02, x=0),
     )
     return fig
 
@@ -980,13 +1059,73 @@ for cle, col, titre in cols:
         try:
             if conversions[cle]:
                 df = wgs84_vers_metres(df, epsg_cible)
+            df = df.reset_index(drop=True)
+            # Modifications faites dans l'onglet « Modifier les points » : appliquées avant tout calcul.
+            # La clé dépend du contenu des données : si le fichier, la projection ou la translation
+            # changent, les modifications sont réinitialisées (sinon elles viseraient d'autres points).
+            n_reset = st.session_state.get(f"edreset_{cle}", 0)
+            empreinte = int(pd.util.hash_pandas_object(df[REQUIRED], index=False).sum()) & 0xFFFFFFFF
+            cle_ed = f"edpts_{cle}_{nom}_{empreinte:x}_{n_reset}"
+            df_orig = df
+            df, modifies = appliquer_modifications(df_orig, cle_ed)
             donnees[cle] = (nom, df, infos)
             resume(df, infos)
+            if modifies:
+                st.caption(f"✏️ {len(modifies)} point(s) modifié(s) dans « Forme des points importés » "
+                           "(pris en compte dans les calculs).")
             # Aperçu graphique : la forme dessinée par les points, en plan et en 3D
             with st.expander("🗺️ Forme des points importés", expanded=False):
-                vue2d, vue3d = st.tabs(["Vue en plan (X, Y)", "Vue 3D (X, Y, Z)"])
-                vue2d.plotly_chart(figure_points_2d(df), use_container_width=True)
-                vue3d.plotly_chart(figure_points_3d(df), use_container_width=True)
+                vue2d, vue3d, vue_ed = st.tabs(
+                    ["Vue en plan (X, Y)", "Vue 3D (X, Y, Z)", "Modifier les points"])
+                with vue2d:
+                    choix_c = st.radio(
+                        "Contour", ("Aucun", "Enveloppe convexe", "Contour serré (concave)"),
+                        index=1, horizontal=True, key=f"contour_{cle}",
+                        help="Enveloppe convexe : plus petit polygone convexe contenant tous les points "
+                             "(c'est l'emprise de la « Surface XY »). Contour serré : suit la forme réelle "
+                             "du nuage. Affichage seulement, il ne modifie pas les calculs.")
+                    facteur = 3.0
+                    if choix_c.startswith("Contour serré"):
+                        facteur = st.slider(
+                            "Longueur maximale des arêtes (× l'arête médiane)", 1.5, 10.0, 3.0, 0.5,
+                            key=f"contourfact_{cle}",
+                            help="Petit : contour très serré (peut se découper en îlots). "
+                                 "Grand : tend vers l'enveloppe convexe.")
+                    contour = None
+                    if choix_c != "Aucun":
+                        contour = contour_points(
+                            df, "convexe" if choix_c.startswith("Enveloppe") else "concave", facteur)
+                        if contour is None:
+                            st.warning("Contour impossible avec ces points (moins de 3 points ou alignés).")
+                        else:
+                            st.caption(f"Surface délimitée par le contour : {contour[2]:,.0f} m²"
+                                       .replace(",", " "))
+                    st.plotly_chart(figure_points_2d(df, contour, modifies), use_container_width=True)
+                with vue3d:
+                    st.plotly_chart(figure_points_3d(df), use_container_width=True)
+                with vue_ed:
+                    if len(df_orig) > MAX_EDITION:
+                        st.info(f"Modification point par point limitée à {MAX_EDITION} points "
+                                f"(fichier : {len(df_orig)}).")
+                    else:
+                        st.caption("Modifie l'altitude d'un point en double-cliquant sur sa cellule. "
+                                   "Le numéro de la 1re colonne est celui affiché au survol du point "
+                                   "sur la vue en plan ; les points modifiés sont cerclés en rouge.")
+                        xy_libres = st.checkbox("Modifier aussi Est / Nord", key=f"edxy_{cle}")
+                        st.data_editor(
+                            df_orig[REQUIRED], key=cle_ed, use_container_width=True, height=300,
+                            num_rows="fixed", disabled=[] if xy_libres else ["Est", "Nord"],
+                            column_config={
+                                "Est": st.column_config.NumberColumn("Est", format="%.3f"),
+                                "Nord": st.column_config.NumberColumn("Nord", format="%.3f"),
+                                "Altitude": st.column_config.NumberColumn("Altitude (m)", format="%.2f"),
+                            },
+                        )
+                        st.button(
+                            "↩️ Annuler toutes les modifications", key=f"edbtn_{cle}",
+                            disabled=not modifies,
+                            on_click=lambda k=f"edreset_{cle}": st.session_state.update(
+                                {k: st.session_state.get(k, 0) + 1}))
             # Tableau récapitulatif masqué en saisie manuelle : redondant avec le tableau d'édition
             if st.session_state.get(f"altmode_{cle}", "Du fichier") != "Saisie manuelle":
                 st.dataframe(
