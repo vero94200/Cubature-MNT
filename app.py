@@ -190,31 +190,48 @@ def lire_points(file) -> tuple[pd.DataFrame, dict]:
     avec_entete = any(not _est_nombre(c) for c in cellules[-3:])
 
     infos_entete = None
+    sans_alt = False  # fichier Est/Nord seul : altitudes à récupérer (IGN) ou à saisir
     if not avec_entete:
         df = pd.read_csv(io.StringIO(raw), sep=sep_regex, decimal=decimal,
                          header=None, engine="python")
-        if df.shape[1] < 3:
-            raise ValueError("Au moins 3 colonnes sont nécessaires (Est, Nord, Altitude).")
-        df = df.iloc[:, -3:]
-        df.columns = REQUIRED
+        if df.shape[1] < 2:
+            raise ValueError("Au moins 2 colonnes sont nécessaires (Est, Nord), 3 avec l'altitude.")
+        if df.shape[1] == 2:
+            df.columns = ["Est", "Nord"]
+            df["Altitude"] = 0.0
+            sans_alt = True
+        else:
+            df = df.iloc[:, -3:]
+            df.columns = REQUIRED
     else:
         df = pd.read_csv(io.StringIO(raw), sep=sep_regex, decimal=decimal, engine="python")
         noms = list(df.columns)
         df.columns = [_nom_colonne(c) for c in df.columns]
         df = df.rename(columns=MAPPING)
-        if any(c not in df.columns for c in REQUIRED) or df.columns.duplicated().any():
-            # Noms non reconnus : on retombe sur les 3 dernières colonnes
-            if len(noms) < 3:
+        if ("Est" in df.columns and "Nord" in df.columns and "Altitude" not in df.columns
+                and not df.columns.duplicated().any()):
+            df = df[["Est", "Nord"]].assign(Altitude=0.0)  # en-tête Est/Nord sans altitude
+            sans_alt = True
+        elif any(c not in df.columns for c in REQUIRED) or df.columns.duplicated().any():
+            # Noms non reconnus : on retombe sur les 3 dernières colonnes (ou 2 : Est, Nord)
+            if len(noms) < 2:
                 raise ValueError(
-                    f"Au moins 3 colonnes sont nécessaires (Est, Nord, Altitude). Colonnes trouvées : {noms}"
+                    f"Au moins 2 colonnes sont nécessaires (Est, Nord), 3 avec l'altitude. Colonnes trouvées : {noms}"
                 )
             df = pd.read_csv(io.StringIO(raw), sep=sep_regex, decimal=decimal, engine="python")
-            df = df.iloc[:, -3:]
-            infos_entete = f"En-tête non reconnu ({', '.join(map(str, noms[-3:]))}) : colonnes lues dans l'ordre Est, Nord, Altitude."
-            df.columns = REQUIRED
+            if len(noms) == 2:
+                df.columns = ["Est", "Nord"]
+                df["Altitude"] = 0.0
+                sans_alt = True
+                infos_entete = (f"En-tête non reconnu ({', '.join(map(str, noms))}) : "
+                                "colonnes lues dans l'ordre Est, Nord ; altitudes absentes.")
+            else:
+                df = df.iloc[:, -3:]
+                infos_entete = f"En-tête non reconnu ({', '.join(map(str, noms[-3:]))}) : colonnes lues dans l'ordre Est, Nord, Altitude."
+                df.columns = REQUIRED
 
     return _finaliser(df, {"separateur": repr(sep), "decimale": decimal, "entete": avec_entete,
-                           "avertissement": infos_entete, "kml": False, "alt_nulle": False,
+                           "avertissement": infos_entete, "kml": False, "alt_nulle": sans_alt,
                            "entete_reconnu": avec_entete and infos_entete is None})
 
 
@@ -338,14 +355,27 @@ def altitudes_ign(lons, lats, resource: str, taille_paquet: int = 100) -> np.nda
     return alt
 
 
-def proposer_altitudes_ign(df0: pd.DataFrame, infos0: dict, cle: str, fichier) -> tuple[pd.DataFrame, dict]:
-    """Fichier WGS84 sans altitude : propose la récupération depuis le service altimétrique IGN.
+def proposer_altitudes_ign(df0: pd.DataFrame, infos0: dict, cle: str, fichier,
+                           wgs84: bool = True, epsg_src=None,
+                           remplace: bool = False) -> tuple[pd.DataFrame, dict]:
+    """Propose la récupération des altitudes depuis le service altimétrique IGN (tous formats).
 
-    Le résultat est mémorisé dans st.session_state (par fichier et source choisie) pour ne pas
-    être perdu au rechargement de la page. Retourne (df, infos) mis à jour.
+    wgs84 : True si Est/Nord sont lon/lat (KML, fichier WGS84) ; sinon coordonnées projetées en
+    mètres, dont le code EPSG (epsg_src) est nécessaire pour les convertir en lon/lat avant l'appel.
+    remplace : True si le fichier a déjà des altitudes (elles seront remplacées par celles de l'IGN).
+
+    Le résultat est mémorisé dans st.session_state (par fichier, projection et source choisie) pour
+    ne pas être perdu au rechargement de la page. Retourne (df, infos) mis à jour.
     """
-    cle_alt = f"altign_{cle}_{fichier.name}_{fichier.size}"
-    st.warning("⚠️ Aucune altitude (ou toutes à 0) dans ce fichier.")
+    cle_alt = f"altign_{cle}_{fichier.name}_{fichier.size}_{'wgs84' if wgs84 else epsg_src}"
+    if remplace:
+        st.info("Les altitudes du fichier seront remplacées par celles de l'IGN.")
+    else:
+        st.warning("⚠️ Aucune altitude (ou toutes à 0) dans ce fichier.")
+    if not wgs84 and not epsg_src:
+        st.warning("Pour interroger l'IGN, indiquez la projection de vos fichiers dans la barre latérale "
+                   "(« Projection métrique » : Lambert-93, CC47, UTM… ou code EPSG).")
+        return df0, infos0
     if len(df0) > 2000:
         st.caption(f"{len(df0):,} points : interrogation de l'IGN par paquets de 100 "
                    f"(max 5 requêtes/s), comptez environ {len(df0) / 400:.0f} s.".replace(",", " "))
@@ -358,13 +388,28 @@ def proposer_altitudes_ign(df0: pd.DataFrame, infos0: dict, cle: str, fichier) -
     )
     if st.button("🌐 Récupérer les altitudes depuis l'IGN", key=f"altrbt_{cle}", type="primary"):
         try:
+            if wgs84:
+                lons, lats = df0["Est"].to_numpy(), df0["Nord"].to_numpy()
+            else:  # coordonnées projetées -> lon/lat WGS84 pour interroger l'IGN
+                from pyproj import Transformer
+
+                tr = Transformer.from_crs(int(epsg_src), 4326, always_xy=True)
+                lons, lats = tr.transform(df0["Est"].to_numpy(), df0["Nord"].to_numpy())
+                lons, lats = np.asarray(lons), np.asarray(lats)
+            if not (np.isfinite(lons).all() and np.isfinite(lats).all()):
+                st.error("Conversion en lon/lat impossible : la projection choisie ne correspond pas "
+                         "aux coordonnées du fichier.")
+                return df0, infos0
+            if not en_france((float(np.mean(lats)), float(np.mean(lons)))):
+                st.warning("⚠️ Avec cette projection, les points ne tombent pas en France : "
+                           "vérifiez le système de coordonnées (l'IGN ne couvre que la France).")
             with st.spinner("Interrogation du service altimétrique de l'IGN..."):
-                z = altitudes_ign(df0["Est"].to_numpy(), df0["Nord"].to_numpy(), RESSOURCES_ALTI[src_alt])
+                z = altitudes_ign(lons, lats, RESSOURCES_ALTI[src_alt])
             n_ok = int(np.isfinite(z).sum())
             if n_ok == 0:
                 st.error("Aucune altitude récupérée : zone hors couverture IGN ou service indisponible.")
                 return df0, infos0
-            df0 = df0.assign(Altitude=z)
+            df0 = df0.assign(Altitude=np.where(np.isfinite(z), z, 0.0))
             st.session_state[cle_alt] = (src_alt, df0[REQUIRED].copy())
             if n_ok < len(df0):
                 st.caption(f"⚠️ {len(df0) - n_ok} point(s) hors couverture IGN (altitude laissée à 0).")
@@ -727,8 +772,8 @@ def resume(df: pd.DataFrame, infos: dict):
     # Avertissements regroupés en une seule ligne
     alertes = []
     if infos.get("alt_nulle"):
-        alertes.append("aucune altitude (ou toutes à 0) dans le KML : utilisez l'option « Altitudes » "
-                       "sous le fichier")
+        alertes.append("aucune altitude (ou toutes à 0) dans le fichier : utilisez l'option « Altitudes » "
+                       "sous le fichier (IGN, valeur constante ou saisie manuelle)")
     if infos["invalides"] or infos["doublons"]:
         alertes.append(f"{infos['invalides']} ligne(s) invalide(s) ignorée(s), "
                        f"{infos['doublons']} doublon(s) XY fusionné(s)")
@@ -976,11 +1021,12 @@ for cle, col, titre in cols:
             src = f"EPSG:{epsg_cible}" if epsg_cible else "projection non précisée"
             st.success(f"Système {origine} : mètres ({src}) → utilisé tel quel")
         mode_alt = st.radio(
-            "Altitudes", ("Du fichier", "Valeur constante", "Saisie manuelle"),
+            "Altitudes", ("Du fichier", "Valeur constante", "Saisie manuelle", "IGN"),
             key=f"altmode_{cle}", horizontal=True,
             help="Du fichier : altitudes lues telles quelles. Valeur constante : une même altitude pour tous "
                  "les points (plateforme plane, KML sans altitude). Saisie manuelle : modifier chaque point "
-                 "(Est, Nord, Altitude) dans un tableau.",
+                 "(Est, Nord, Altitude) dans un tableau. IGN : altitudes récupérées depuis le service altimétrique "
+                 "de l'IGN (France), pour tout format de fichier ; elles remplacent celles du fichier.",
         )
         valeur_alt = 0.0
         if mode_alt == "Valeur constante":
@@ -989,8 +1035,13 @@ for cle, col, titre in cols:
         # Fichier sans altitude : récupération IGN proposée dans tous les modes
         # (le tableau d'édition manuelle est alors pré-rempli) ; en valeur constante,
         # le choix de source est conservé mais la constante prime sur les altitudes
-        if bool((df0["Altitude"] == 0).all()) and semble_wgs84(df0):
-            df0, infos0 = proposer_altitudes_ign(df0, infos0, cle, fichiers[cle])
+        # Tous formats : KML, fichiers WGS84 ou fichiers en coordonnées projetées (projection requise)
+        sans_alt = bool((df0["Altitude"] == 0).all())
+        if sans_alt or mode_alt == "IGN":
+            df0, infos0 = proposer_altitudes_ign(
+                df0, infos0, cle, fichiers[cle], wgs84=bool(conversions[cle]),
+                epsg_src=None if conversions[cle] else epsg_cible,
+                remplace=(mode_alt == "IGN" and not sans_alt))
         if mode_alt == "Valeur constante":
             df0 = df0.assign(Altitude=float(valeur_alt))
             infos0 = {**infos0, "alt_nulle": False}
@@ -1159,7 +1210,9 @@ if not pret:
         st.code("lat;lon;alt\n48,856600;2,352200;35,20\n48,856600;2,352210;35,26", language="text")
         st.caption("Les fichiers KML (points, lignes ou polygones) sont aussi acceptés : toujours en WGS84 "
                    "lon, lat, altitude ; sans altitude, elle vaut 0 → utilisez l'option « Altitudes » "
-                   "(valeur constante ou saisie manuelle).")
+                   "(IGN, valeur constante ou saisie manuelle). Un fichier texte à 2 colonnes seulement "
+                   "(Est;Nord) est accepté de même ; pour l'IGN en coordonnées projetées, choisissez "
+                   "d'abord la projection dans la barre latérale.")
         st.caption("Séparateur `,` `;` tabulation ou espace, virgule ou point décimal : détectés automatiquement. "
                    "Les colonnes sont reconnues par leur nom (Est/X/lon, Nord/Y/lat, Altitude/Z/alt) : "
                    "l'ordre lat, lon fonctionne donc avec un en-tête. "
