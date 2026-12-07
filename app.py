@@ -618,6 +618,32 @@ def lignes_de_niveau(xi, yi, z, niveau: float = 0.0):
     return sortie
 
 
+def zones_ecart(xi, yi, diff, niveau: float, signe: int):
+    """Contours fermés des zones où signe × diff > niveau (signe = +1 : déblais, −1 : remblais).
+
+    Les bords de l'emprise (cellules sans donnée) sont placés à mi-cellule ; les îlots et trous sont des
+    contours fermés distincts. Renvoie [(tableau N×2, True)].
+    """
+    from scipy.ndimage import convolve
+
+    xi, yi = np.asarray(xi, float), np.asarray(yi, float)
+    f = signe * np.asarray(diff, float) - niveau
+    if not (np.isfinite(f) & (f > 0)).any() or len(xi) < 2 or len(yi) < 2:
+        return []
+    # Anneau vide autour de la grille : les contours se referment sur le bord de l'emprise
+    f = np.pad(f, 1, constant_values=np.nan)
+    xp = np.concatenate([[xi[0] - (xi[1] - xi[0])], xi, [xi[-1] + (xi[-1] - xi[-2])]])
+    yp = np.concatenate([[yi[0] - (yi[1] - yi[0])], yi, [yi[-1] + (yi[-1] - yi[-2])]])
+    valide = np.isfinite(f)
+    noyau = np.ones((3, 3))
+    somme = convolve(np.where(valide, np.abs(f), 0.0), noyau, mode="constant")
+    nb = convolve(valide.astype(float), noyau, mode="constant")
+    # Nœud sans donnée : valeur négative de même ordre que ses voisins -> bord au milieu de l'arête
+    moy = np.where(nb > 0, somme / np.maximum(nb, 1.0), 1.0)
+    g = np.where(valide, f, -np.maximum(moy, 1e-9))
+    return [(c, True) for c, _ in lignes_de_niveau(xp, yp, g, 0.0)]
+
+
 def contour_polylignes(df: pd.DataFrame, mode: str = "convexe", facteur: float = 3.0):
     """Contour des points sous forme de polylignes (pour l'export CAO) : [(tableau N×2, fermée)]."""
     res = contour_points(df, mode, facteur)
@@ -630,11 +656,41 @@ def contour_polylignes(df: pd.DataFrame, mode: str = "convexe", facteur: float =
     return [(np.array(chaine), fermee) for chaine, fermee in chainer_aretes(aretes)]
 
 
+def altitudes_sur_points(df: pd.DataFrame, xy) -> np.ndarray:
+    """Altitude en chaque (Est, Nord) de xy : valeur exacte si c'est un point de df, sinon interpolation
+    sur le maillage triangulé (TIN), à défaut le point le plus proche."""
+    from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+
+    pts = df[["Est", "Nord"]].to_numpy(dtype=float)
+    z = df["Altitude"].to_numpy(dtype=float)
+    xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+    exact = {(float(x), float(y)): float(v) for (x, y), v in zip(pts, z)}
+    out = np.array([exact.get((float(x), float(y)), np.nan) for x, y in xy])
+    manque = np.isnan(out)
+    if manque.any():
+        zi = LinearNDInterpolator(pts, z)(xy[manque])
+        vide = np.isnan(zi)
+        if vide.any():
+            zi[vide] = NearestNDInterpolator(pts, z)(xy[manque][vide])
+        out[manque] = zi
+    return out
+
+
+def polylignes_3d(polylignes, df: pd.DataFrame):
+    """Ajoute l'altitude (prise sur le nuage de points df) à chaque sommet : [(N×2, fermée)] -> [(N×3, fermée)]."""
+    sortie = []
+    for coords, fermee in polylignes:
+        coords = np.asarray(coords, dtype=float)
+        sortie.append((np.column_stack([coords, altitudes_sur_points(df, coords)]), fermee))
+    return sortie
+
+
 def construire_scr(couches: list) -> str:
     """Script ZWCAD/AutoCAD (.scr) qui dessine des calques de polylignes et de points 3D.
 
-    couches : liste de dicts {nom, couleur (n° AutoCAD), polylignes: [(tableau N×2, fermée)],
-    points: tableau N×3 ou None}. Les accrochages sont suspendus pendant le tracé puis rétablis.
+    couches : liste de dicts {nom, couleur (n° AutoCAD), polylignes: [(tableau N×2 ou N×3, fermée)],
+    points: tableau N×3 ou None}. Un tableau N×3 donne une polyligne 3D (_3DPOLY), N×2 une polyligne
+    plane (_PLINE). Les accrochages sont suspendus pendant le tracé puis rétablis.
     """
     def xy(p):
         return f"{p[0]:.3f},{p[1]:.3f}"
@@ -644,12 +700,19 @@ def construire_scr(couches: list) -> str:
     for c in couches:
         L += ["_-LAYER", "_M", c["nom"], "_C", str(c["couleur"]), c["nom"], ""]
         for coords, fermee in c.get("polylignes", []):
+            coords = np.asarray(coords, dtype=float)
             if len(coords) < 2:
                 continue
             if fermee and np.allclose(coords[0], coords[-1]):
                 coords = coords[:-1]  # le dernier point répète le premier : _C referme la polyligne
-            L.append("_PLINE")
-            L += [xy(p) for p in coords]
+            if fermee and len(coords) < 3:
+                fermee = False
+            if coords.shape[1] == 3:
+                L.append("_3DPOLY")
+                L += [f"{p[0]:.3f},{p[1]:.3f},{p[2]:.3f}" for p in coords]
+            else:
+                L.append("_PLINE")
+                L += [xy(p) for p in coords]
             L.append("_C" if fermee else "")
         pts = c.get("points")
         if pts is not None:
@@ -1514,36 +1577,56 @@ if res:
         with st.expander("📐 Exporter vers ZWCAD (script .scr)"):
             elements = st.multiselect(
                 "Éléments à dessiner",
-                ["Limite déblai / remblai (écart 0)", "Contour du TN", "Contour du projet",
+                ["Zones de déblai (contours fermés)", "Zones de remblai (contours fermés)",
+                 "Limite déblai / remblai (écart 0)", "Contour du TN", "Contour du projet",
                  "Points du TN (3D)", "Points du projet (3D)"],
-                default=["Limite déblai / remblai (écart 0)", "Contour du TN", "Contour du projet"],
+                default=["Zones de déblai (contours fermés)", "Zones de remblai (contours fermés)",
+                         "Limite déblai / remblai (écart 0)", "Contour du TN", "Contour du projet"],
                 key="zw_elements",
             )
             forme_contour = st.radio("Forme des contours", ("Enveloppe convexe", "Contour serré (concave)"),
                                      horizontal=True, key="zw_contour")
             mode_c = "convexe" if forme_contour.startswith("Enveloppe") else "concave"
+            choix_alt = st.radio(
+                "Altitudes exportées", ("Finales (épaisseur incluse, celles du calcul)", "Sans épaisseur"),
+                horizontal=True, key="zw_alt",
+                help="Dans les deux cas, les points sont ceux modifiés dans l'appli (altitudes éditées, "
+                     "translation dX/dY/dZ). « Sans épaisseur » retire l'épaisseur de couche saisie pour le calcul.")
+            suffixe = "avec épaisseur" if choix_alt.startswith("Finales") else "sans épaisseur"
             pts_res = res.get("points", {})
-            tn_pts = pts_res.get("TN — avec épaisseur")
-            pr_pts = pts_res.get("Projet — avec épaisseur")
+            tn_pts = pts_res.get(f"TN — {suffixe}")
+            pr_pts = pts_res.get(f"Projet — {suffixe}")
             couches = []
-            if "Limite déblai / remblai (écart 0)" in elements:
-                couches.append({"nom": "CUB_LIMITE_ZERO", "couleur": 1,
-                                "polylignes": lignes_de_niveau(xi, yi, diff, 0.0)})
+            # Zones : mêmes critères que la carte et les surfaces affichées (écart > seuil)
+            if "Zones de déblai (contours fermés)" in elements and tn_pts is not None:
+                couches.append({"nom": "CUB_ZONE_DEBLAI", "couleur": 2,
+                                "polylignes": polylignes_3d(zones_ecart(xi, yi, diff, seuil, +1), tn_pts)})
+            if "Zones de remblai (contours fermés)" in elements and tn_pts is not None:
+                couches.append({"nom": "CUB_ZONE_REMBLAI", "couleur": 1,
+                                "polylignes": polylignes_3d(zones_ecart(xi, yi, diff, seuil, -1), tn_pts)})
+            if "Limite déblai / remblai (écart 0)" in elements and tn_pts is not None:
+                # Polyligne 3D : l'altitude est celle du terrain naturel le long de la limite
+                couches.append({"nom": "CUB_LIMITE_ZERO", "couleur": 6,
+                                "polylignes": polylignes_3d(lignes_de_niveau(xi, yi, diff, 0.0), tn_pts)})
             if "Contour du TN" in elements and tn_pts is not None:
                 couches.append({"nom": "CUB_TN_CONTOUR", "couleur": 3,
-                                "polylignes": contour_polylignes(tn_pts, mode_c)})
+                                "polylignes": polylignes_3d(contour_polylignes(tn_pts, mode_c), tn_pts)})
             if "Contour du projet" in elements and pr_pts is not None:
                 couches.append({"nom": "CUB_PROJET_CONTOUR", "couleur": 5,
-                                "polylignes": contour_polylignes(pr_pts, mode_c)})
+                                "polylignes": polylignes_3d(contour_polylignes(pr_pts, mode_c), pr_pts)})
             if "Points du TN (3D)" in elements and tn_pts is not None:
                 couches.append({"nom": "CUB_TN_POINTS", "couleur": 3, "points": tn_pts[REQUIRED].to_numpy()})
             if "Points du projet (3D)" in elements and pr_pts is not None:
                 couches.append({"nom": "CUB_PROJET_POINTS", "couleur": 5, "points": pr_pts[REQUIRED].to_numpy()})
             n_lignes = sum(len(c.get("polylignes", [])) for c in couches)
             n_points = sum(len(c["points"]) for c in couches if c.get("points") is not None)
-            if "Limite déblai / remblai (écart 0)" in elements and not couches[0]["polylignes"]:
+            if any(c["nom"] == "CUB_LIMITE_ZERO" and not c["polylignes"] for c in couches):
                 st.caption("ℹ️ Aucune limite déblai/remblai : l'écart ne change pas de signe sur l'emprise.")
-            st.caption(f"{n_lignes} polyligne(s) et {n_points} point(s) seront dessinés, en coordonnées "
+            vides = [c["nom"] for c in couches if c["nom"].startswith("CUB_ZONE") and not c["polylignes"]]
+            if vides:
+                st.caption(f"ℹ️ Aucune zone pour : {', '.join(vides)} (écart inférieur au seuil de "
+                           f"{seuil:.2f} m partout).")
+            st.caption(f"{n_lignes} polyligne(s) 3D et {n_points} point(s) 3D seront dessinés, en coordonnées "
                        "identiques à celles des fichiers (même système que votre dessin ZWCAD). "
                        "Dans ZWCAD : commande SCRIPT, puis choisir le fichier téléchargé.")
             st.download_button(
