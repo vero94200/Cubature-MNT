@@ -36,19 +36,5 @@ Requêtes par paquets de 100 points (limite service : 5/s) ; points hors couvert
 - **Carte interactive** déblais/remblais
 - **Rapport CSV** : paramètres, modes d'altitudes, emprises, altitudes avec/sans épaisseur, et les 4 tables de points complètes
 
-## Formats
-
-text
-Est;Nord;Altitude            → mètres (projeté)
-651234,50;6861234,25;102,35
-
-lon;lat;alt                  → WGS84 en degrés (ou lat;lon;alt à cocher)
-2,352200;48,856600;35,20
-
-KML : WGS84 lon, lat, altitude (0 si absente → récupération IGN possible).
-
-## Déploiement : [Streamlit Community Cloud](https://share.streamlit.io/) depuis ce dépôt (point d'entrée `app.py`).
-
 ## Licence
-
 [MIT](LICENSE) — réutilisation libre, y compris commerciale, en conservant la mention de copyright.
