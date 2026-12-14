@@ -1,6 +1,6 @@
 # 🏗️ Cubature MNT
 
-Calcul de cubatures (déblais / remblais) entre deux modèles numériques de terrain, par TIN ou grille — application web Streamlit, en français.
+Calcul de cubatures (déblais / remblais) entre deux modèles numériques de terrain, par TIN ou grille.
 
 https://cubature-mnt-ywqyaueuwtjfzc8jtto92z.streamlit.app/
 
