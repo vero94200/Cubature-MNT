@@ -2,7 +2,7 @@
 
 Calcul de cubatures (déblais / remblais) entre deux modèles numériques de terrain, par TIN ou grille — application web Streamlit, en français.
 
-**🚀 Application en ligne** : [cubature-mnt.streamlit.app](https://cubature-mnt-ywqyaueuwtjfzc8jtto92z.streamlit.app/)
+https://cubature-mnt-ywqyaueuwtjfzc8jtto92z.streamlit.app/
 
 ![Aperçu de l'application](captures/apercu.png)
 
