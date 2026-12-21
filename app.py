@@ -1186,6 +1186,35 @@ for cle, col, titre in cols:
             except Exception as e:
                 st.error(f"❌ {fichiers[cle].name} : {e}")
 
+# Accueil sans fichier : deux tableaux modifiables en coordonnées locales, utilisés pour le calcul
+POINTS_DEFAUT = {
+    "tn": [(1000, 2000, 100), (1020, 2000, 101), (1020, 2020, 102), (1000, 2020, 101)],
+    "proj": [(1000, 2000, 101), (1020, 2000, 101), (1020, 2020, 101), (1000, 2020, 101)],
+}
+
+
+class PointsLocaux:
+    name = "Points locaux"
+    size = 0
+
+
+if all(f is None for f in fichiers.values()):
+    for cle, col, _titre in cols:
+        with col:
+            st.caption("Coordonnées locales (m) : modifiez les valeurs ou ajoutez des lignes.")
+            saisie = st.data_editor(
+                pd.DataFrame(POINTS_DEFAUT[cle], columns=REQUIRED, dtype=float),
+                num_rows="dynamic", hide_index=True, use_container_width=True, key=f"local_{cle}",
+                column_config={c: st.column_config.NumberColumn(c, format="%.2f") for c in REQUIRED})
+            try:
+                bruts[cle] = _finaliser(saisie, {
+                    "separateur": "—", "decimale": ".", "entete": False, "avertissement": None,
+                    "kml": False, "projete": True, "local": True, "entete_reconnu": True,
+                    "alt_nulle": False})
+                fichiers[cle] = PointsLocaux()
+            except ValueError as e:
+                st.error(f"❌ {e}")
+
 # Phase 2 : détection WGS84 et conversion vers une projection commune (même CRS pour les 2 fichiers)
 def est_wgs84(df, infos):
     if infos.get("kml"):
@@ -1224,7 +1253,7 @@ if epsg_cible is None:  # fichiers déjà en mètres : la projection choisie est
 
 # Phase 2b : bandeau système (juste sous le fichier chargé) puis choix des altitudes
 for cle, col, titre in cols:
-    if cle not in bruts:
+    if cle not in bruts or bruts[cle][1].get("local"):
         continue
     df0, infos0 = bruts[cle]
     nom = fichiers[cle].name
@@ -1307,7 +1336,7 @@ with bloc_verif:
                     "[Plans](https://maps.apple.com/) et "
                     "[Google Earth](https://earth.google.com/web/)")
     for cle, _, _titre in cols:
-        if cle not in bruts:
+        if cle not in bruts or bruts[cle][1].get("local"):
             continue
         df_b, infos_b = bruts[cle]
         nom_c = "TN" if cle == "tn" else "Projet"
@@ -1398,7 +1427,7 @@ for cle, col, titre in cols:
                             on_click=lambda k=f"edreset_{cle}": st.session_state.update(
                                 {k: st.session_state.get(k, 0) + 1}))
             # Tableau récapitulatif masqué en saisie manuelle : redondant avec le tableau d'édition
-            if st.session_state.get(f"altmode_{cle}", "Du fichier") != "Saisie manuelle":
+            if not infos.get("local") and st.session_state.get(f"altmode_{cle}", "Du fichier") != "Saisie manuelle":
                 st.dataframe(
                     df[REQUIRED],
                     use_container_width=True,
