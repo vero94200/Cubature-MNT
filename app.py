@@ -8,6 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from src.import_formats import calques_dxf, surfaces_landxml
 from src.cubature import (
     calculate_cubature_tin,
     calculate_cubature_grid,
@@ -143,6 +144,26 @@ def _nom_colonne(nom) -> str:
     """Normalise un nom de colonne : minuscules, sans guillemets, sans unité « (m) » / « [m] »."""
     nom = re.sub(r"[\(\[].*?[\)\]]", "", str(nom))
     return nom.strip().strip('"\'').strip().lower()
+
+
+def lire_cao(file, cle: str) -> tuple[pd.DataFrame, dict]:
+    """DXF ou LandXML : choix des calques / de la surface, coordonnées en mètres."""
+    nom = file.name.lower()
+    if nom.endswith(".dxf"):
+        groupes = calques_dxf(file.getvalue())
+        choix = st.multiselect("Calques à utiliser", list(groupes), default=list(groupes),
+                               key=f"calques_{cle}_{file.name}")
+        pts = [p for c in choix for p in groupes[c]]
+        if st.checkbox("Ignorer les points à Z = 0", value=True, key=f"z0_{cle}"):
+            pts = [p for p in pts if p[2] != 0]
+    else:
+        groupes = surfaces_landxml(file.getvalue())
+        pts = groupes[st.selectbox("Surface", list(groupes), key=f"surf_{cle}_{file.name}")]
+    df = pd.DataFrame(pts, columns=REQUIRED)
+    return _finaliser(df, {"separateur": "—", "decimale": ".", "entete": False,
+                           "avertissement": None, "kml": False, "projete": True,
+                           "entete_reconnu": True,
+                           "alt_nulle": bool((df["Altitude"] == 0).all())})
 
 
 def lire_points(file) -> tuple[pd.DataFrame, dict]:
@@ -1154,11 +1175,14 @@ fichiers = {}
 for cle, col, titre in cols:
     with col:
         st.subheader(titre)
-        fichiers[cle] = st.file_uploader(f"Fichier {titre}", type=["csv", "txt", "kml"], key=cle,
+        fichiers[cle] = st.file_uploader(f"Fichier {titre}", type=["csv", "txt", "kml", "dxf", "xml"], key=cle,
                                          label_visibility="collapsed")
         if fichiers[cle] is not None:
             try:
-                bruts[cle] = lire_points(fichiers[cle])
+                if fichiers[cle].name.lower().endswith((".dxf", ".xml")):
+                    bruts[cle] = lire_cao(fichiers[cle], cle)
+                else:
+                    bruts[cle] = lire_points(fichiers[cle])
             except Exception as e:
                 st.error(f"❌ {fichiers[cle].name} : {e}")
 
@@ -1166,6 +1190,8 @@ for cle, col, titre in cols:
 def est_wgs84(df, infos):
     if infos.get("kml"):
         return True  # un KML est toujours en WGS84
+    if infos.get("projete"):
+        return False  # DXF / LandXML : coordonnées en mètres
     if mode_crs.startswith("WGS84"):
         return True
     if mode_crs.startswith("Projeté"):
