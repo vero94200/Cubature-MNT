@@ -1347,7 +1347,7 @@ with bloc_verif:
         for lib, centre in cands:
             afficher_liens(nom_c, centre, lib)
     if bruts:
-        st.write("Choisissez ensuite le système de coordonnées correspondant au bon emplacement.")
+        st.write("Choisissez le système de coordonnées.")
 
 # Phase 3 : affichage
 for cle, col, titre in cols:
