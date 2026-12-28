@@ -1006,8 +1006,9 @@ methode = "tin" if choix.startswith("TIN") else "grille"
 
 resolution = 1.0
 if methode == "grille":
-    resolution = st.sidebar.slider("Résolution de la grille (m)", 0.5, 5.0, 1.0, 0.1)
-    st.sidebar.info(f"Cellules de {resolution} m × {resolution} m.")
+    resolution = st.sidebar.slider("Résolution maximale de la grille (m)", 0.5, 5.0, 1.0, 0.1)
+    st.sidebar.info(f"Cellules jusqu'à {resolution} m × {resolution} m ; "
+                    "pas ajusté à l'emprise.")
 
 st.sidebar.subheader("Système de coordonnées")
 bloc_verif = st.sidebar.container()  # rempli plus bas, une fois les fichiers lus
