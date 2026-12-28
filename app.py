@@ -1010,7 +1010,7 @@ if methode == "grille":
     st.sidebar.info(f"Cellules jusqu'à {resolution} m × {resolution} m ; "
                     "pas ajusté à l'emprise.")
 
-st.sidebar.subheader("Système de coordonnées")
+st.sidebar.subheader("Coordonnées")
 bloc_verif = st.sidebar.container()  # rempli plus bas, une fois les fichiers lus
 mode_crs = st.sidebar.selectbox(
     "Coordonnées du fichier source",
@@ -1071,11 +1071,11 @@ seuil = st.sidebar.number_input(
 # ----------------------------------------------------------------------------
 # En-tête et import
 # ----------------------------------------------------------------------------
-st.title("🏗️ Calcul de Cubature MNT")
+st.title("🏗️ Cubature MNT")
 st.caption("Importez le terrain naturel et le terrain projeté pour obtenir déblais, remblais et balance.")
 
-bloc_transfo.subheader("Outils de transformation de coordonnées")
-with bloc_transfo.expander("🔄 Transformation de coordonnées (France)"):
+bloc_transfo.subheader("Outils de coordonnées")
+with bloc_transfo.expander("🔄 Conversion de coordonnées"):
     st.caption("Convertissez un point ou un fichier entre les systèmes français : Lambert-93, "
                "zones CC42 à CC50, anciens Lambert (NTF), UTM 30N/31N/32N et WGS84 lon/lat.")
     c_src, c_dst = st.columns(2)
@@ -1167,7 +1167,7 @@ with bloc_transfo.expander("🔄 Transformation de coordonnées (France)"):
 
 col1, col2 = st.columns(2)
 donnees = {}
-cols = (("tn", col1, "1. Terrain naturel (TN)"), ("proj", col2, "2. Terrain projeté"))
+cols = (("tn", col1, "1. Terrain naturel"), ("proj", col2, "2. Projet"))
 
 # Phase 1 : upload et lecture brute
 MAX_EDITION = 5000  # au-delà, la saisie manuelle point par point n'est plus proposée
@@ -1295,7 +1295,7 @@ for cle, col, titre in cols:
                 st.warning(f"Saisie manuelle limitée à {MAX_EDITION} points "
                            f"(fichier : {len(df0)}). Altitudes du fichier conservées.")
             else:
-                with st.expander("Saisir / modifier les points (coordonnées et altitudes)", expanded=True):
+                with st.expander("Modifier les points", expanded=True):
                     edite = st.data_editor(
                         df0[REQUIRED], use_container_width=True, height=250,
                         num_rows="fixed",
@@ -1311,7 +1311,7 @@ for cle, col, titre in cols:
                     raise ValueError("Moins de 3 points valides : impossible de calculer un MNT.")
                 infos0 = {**infos0, "alt_nulle": False}
         # Translation globale : décalage dX/dY/dZ appliqué à tous les points du fichier
-        with st.expander("Déplacer les points (translation dX, dY, dZ)"):
+        with st.expander("Déplacer les points"):
             tdx, tdy, tdz = st.columns(3)
             d_x = tdx.number_input("Δ Est (dX)", value=0.0, step=1.0, format="%.3f",
                                    key=f"depx_{cle}",
@@ -1372,10 +1372,10 @@ for cle, col, titre in cols:
             donnees[cle] = (nom, df, infos)
             resume(df, infos)
             if modifies:
-                st.caption(f"✏️ {len(modifies)} point(s) modifié(s) dans « Forme des points importés » "
+                st.caption(f"✏️ {len(modifies)} point(s) modifié(s) dans « Forme des points » "
                            "(pris en compte dans les calculs).")
             # Aperçu graphique : la forme dessinée par les points, en plan et en 3D
-            with st.expander("🗺️ Forme des points importés", expanded=False):
+            with st.expander("🗺️ Forme des points", expanded=False):
                 vue2d, vue3d, vue_ed = st.tabs(
                     ["Vue en plan (X, Y)", "Vue 3D (X, Y, Z)", "Modifier les points"])
                 with vue2d:
@@ -1603,7 +1603,7 @@ if res:
                   help="Calculé sur le volume absolu de la balance.")
 
     if res.get("centres"):
-        st.markdown("##### 📍 Vérifier l'emplacement")
+        st.markdown("##### 📍 Emplacement")
         lc = st.columns(len(res["centres"]))
         for colonne, (nom_c, centre) in zip(lc, res["centres"].items()):
             with colonne:
@@ -1615,7 +1615,7 @@ if res:
         valid = ~np.isnan(diff)
         cell = res_carte ** 2
 
-        st.subheader("🗺️ Carte des déblais / remblais")
+        st.subheader("🗺️ Déblais / remblais")
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Surface en déblai", f"{np.count_nonzero(valid & (diff > seuil)) * cell:,.0f} m²".replace(",", " "))
         m2.metric("Surface en remblai", f"{np.count_nonzero(valid & (diff < -seuil)) * cell:,.0f} m²".replace(",", " "))
@@ -1630,7 +1630,7 @@ if res:
         )
 
         # Export vers ZWCAD : script .scr qui redessine limite déblai/remblai, contours et points
-        with st.expander("📐 Exporter vers ZWCAD (script .scr)"):
+        with st.expander("📐 Export ZWCAD"):
             elements = st.multiselect(
                 "Éléments à dessiner",
                 ["Zones de déblai (contours fermés)", "Zones de remblai (contours fermés)",
@@ -1735,7 +1735,7 @@ if res:
     )
 
     if pret:
-        with st.expander("Aperçu des données importées"):
+        with st.expander("Aperçu des données"):
             t1, t2 = st.tabs(["Terrain naturel", "Terrain projeté"])
             t1.dataframe(df_tn.head(50), use_container_width=True)
             t2.dataframe(df_proj.head(50), use_container_width=True)
