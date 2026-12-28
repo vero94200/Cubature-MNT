@@ -1252,7 +1252,7 @@ if epsg_cible is None:  # fichiers déjà en mètres : la projection choisie est
     elif epsg_saisi.strip().isdigit():
         epsg_cible = int(epsg_saisi.strip())
 
-# Phase 2b : bandeau système (juste sous le fichier chargé) puis choix des altitudes
+# Phase 2b : information de conversion puis choix des altitudes
 for cle, col, titre in cols:
     if cle not in bruts or bruts[cle][1].get("local"):
         continue
@@ -1262,9 +1262,6 @@ for cle, col, titre in cols:
         origine = "détecté" if mode_crs.startswith("Détection") else "choisi"
         if conversions[cle]:
             st.success(f"Système {origine} : WGS84 (EPSG:4326) → EPSG:{epsg_cible} (m)")
-        else:
-            src = f"EPSG:{epsg_cible}" if epsg_cible else "projection non précisée"
-            st.success(f"Système {origine} : mètres ({src}) → utilisé tel quel")
         mode_alt = st.radio(
             "Altitudes", ("Du fichier", "Valeur constante", "Saisie manuelle", "IGN"),
             key=f"altmode_{cle}", horizontal=True,
