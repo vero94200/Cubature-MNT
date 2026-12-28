@@ -193,14 +193,8 @@ def calculate_cubature_tin(df_tn, df_proj):
     return float(vp.sum()), float(vm.sum())
 
 
-def compute_difference_grid(df_tn, df_proj, resolution=1.0):
-    """
-    Grille des écarts Z_TN - Z_Projet sur l'emprise commune.
-
-    Retourne (xi, yi, diff) : coordonnées des centres de cellules (Est, Nord)
-    et matrice (len(yi), len(xi)). diff > 0 : déblai ; diff < 0 : remblai ;
-    NaN : hors données.
-    """
+def _compute_difference_grid(df_tn, df_proj, resolution=1.0):
+    """Calcule la grille des écarts et la surface réelle d'une cellule."""
     _validate_dataframes(df_tn, df_proj)
     if resolution <= 0:
         raise ValueError("La résolution doit être strictement positive.")
@@ -220,9 +214,12 @@ def compute_difference_grid(df_tn, df_proj, resolution=1.0):
             f"Grille trop grande ({nx * ny:,} cellules) : augmentez la résolution."
         )
 
-    # Centres de cellules (échantillonnage plus juste qu'aux coins)
-    xi = x_min + (np.arange(nx) + 0.5) * resolution
-    yi = y_min + (np.arange(ny) + 0.5) * resolution
+    # Ajuste le pas dans chaque direction pour couvrir exactement l'emprise,
+    # sans cellule débordante. Le pas réel ne dépasse jamais la résolution demandée.
+    dx = (x_max - x_min) / nx
+    dy = (y_max - y_min) / ny
+    xi = x_min + (np.arange(nx) + 0.5) * dx
+    yi = y_min + (np.arange(ny) + 0.5) * dy
     xg, yg = np.meshgrid(xi - x_min, yi - y_min)
 
     def _interp(df):
@@ -231,6 +228,19 @@ def compute_difference_grid(df_tn, df_proj, resolution=1.0):
         return griddata(pts, df['Altitude'].to_numpy(float), (xg, yg), method='linear')
 
     diff = _interp(df_tn) - _interp(df_proj)
+    return xi, yi, diff, dx * dy
+
+
+def compute_difference_grid(df_tn, df_proj, resolution=1.0):
+    """
+    Grille des écarts Z_TN - Z_Projet sur l'emprise commune.
+
+    Retourne (xi, yi, diff) : coordonnées des centres de cellules (Est, Nord)
+    et matrice (len(yi), len(xi)). diff > 0 : déblai ; diff < 0 : remblai ;
+    NaN : hors données. Le pas réel, au plus égal à `resolution`, est ajusté
+    pour que les cellules couvrent exactement l'emprise sans la dépasser.
+    """
+    xi, yi, diff, _ = _compute_difference_grid(df_tn, df_proj, resolution)
     return xi, yi, diff
 
 
@@ -239,17 +249,18 @@ def calculate_cubature_grid(df_tn, df_proj, resolution=1.0):
     Calcule la cubature par la méthode Grille (Raster).
     Plus rapide, interpole sur une grille régulière (emprise commune).
 
-    resolution: pas de la grille en unités du terrain (ex: 1.0 pour 1m).
+    resolution: pas maximal de la grille en unités du terrain (ex: 1.0 pour 1m).
     Retourne: (déblais, remblais) en unités cubiques.
     """
-    _, _, diff = compute_difference_grid(df_tn, df_proj, resolution)
+    _, _, diff, cell_area = _compute_difference_grid(df_tn, df_proj, resolution)
 
     diff_valid = diff[~np.isnan(diff)]
-    cell_area = resolution * resolution
     deblais = np.sum(diff_valid[diff_valid > 0]) * cell_area
     remblais = np.sum(np.abs(diff_valid[diff_valid < 0])) * cell_area
 
     return float(deblais), float(remblais)
+
+
 def build_mesh_data(df_tn, df_proj):
     """Maillage commun TN + projet sur l'emprise commune, pour l'affichage 3D."""
     _validate_dataframes(df_tn, df_proj)
