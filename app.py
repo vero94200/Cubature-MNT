@@ -1012,7 +1012,7 @@ if methode == "grille":
 st.sidebar.subheader("Système de coordonnées")
 bloc_verif = st.sidebar.container()  # rempli plus bas, une fois les fichiers lus
 mode_crs = st.sidebar.selectbox(
-    "Coordonnées de vos fichiers",
+    "Coordonnées du fichier source",
     ("Détection automatique", "Projeté en mètres (Lambert-93, CC47, UTM, local)",
      "WGS84 lon/lat (EPSG:4326)"),
     index=0,  # défaut : Automatique
@@ -1028,7 +1028,7 @@ inverser_latlon = st.sidebar.checkbox(
          "lat, lon, altitude. Sans effet sur les KML et sur les fichiers dont l'en-tête est reconnu.",
 )
 choix_proj = st.sidebar.selectbox(
-    "Projection métrique (calcul / vos fichiers)",
+    "Coordonnées du fichier cible",
     ("UTM automatique",
      "Lambert-93 (EPSG:2154)",
      "CC47 – RGF93 / Conique conforme zone 7 (EPSG:3947)",
